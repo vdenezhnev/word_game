@@ -325,7 +325,7 @@ class WordGame:
         embeddings_dict = {}
         
         # Для Word2Vec получаем все эмбеддинги сразу (очень быстро)
-        print(f"Получение эмбеддингов для {len(words)} слов из Word2Vec...")
+        print(f"Получение эмбеддингов...")
         for word in words:
             # Ищем слово в модели (с учетом формата 'слово_POS')
             model_key = self.find_word_in_model(word)
@@ -390,7 +390,6 @@ class WordGame:
             
             # Если хэш совпадает, используем кэш
             if cached_data.get('vocab_hash') == current_vocab_hash:
-                print(f"Загружен кэш существительных: {len(cached_data.get('nouns', []))} слов")
                 return cached_data.get('nouns')
             else:
                 print("Кэш существительных устарел (словарь модели изменился)")
@@ -398,77 +397,6 @@ class WordGame:
         except Exception as e:
             print(f"Ошибка при загрузке кэша существительных: {e}")
             return None
-    
-    def get_cache_filename(self, target_word: str, nouns_hash: str) -> str:
-        """
-        Генерирует имя файла кэша для ранжированного списка
-        
-        Args:
-            target_word: целевое слово
-            nouns_hash: хэш списка существительных (для проверки актуальности)
-            
-        Returns:
-            путь к файлу кэша
-        """
-        # Создаем хэш из целевого слова и хэша списка существительных
-        cache_key = f"{target_word}_{nouns_hash}"
-        cache_hash = hashlib.md5(cache_key.encode('utf-8')).hexdigest()
-        return os.path.join(self.cache_dir, f"ranking_{cache_hash}.pkl")
-    
-    def load_ranking_cache(self, target_word: str, nouns_hash: str) -> Optional[List[Tuple[str, float]]]:
-        """
-        Загружает ранжированный список из кэша
-        
-        Args:
-            target_word: целевое слово
-            nouns_hash: хэш списка существительных
-            
-        Returns:
-            ранжированный список или None, если кэш не найден
-        """
-        cache_file = self.get_cache_filename(target_word, nouns_hash)
-        if os.path.exists(cache_file):
-            try:
-                with open(cache_file, 'rb') as f:
-                    cached_data = pickle.load(f)
-                    # Проверяем, что кэш актуален
-                    if cached_data.get('nouns_hash') == nouns_hash and cached_data.get('target_word') == target_word:
-                        print(f"Загружен кэш ранжирования для слова '{target_word}'")
-                        return cached_data.get('ranked_words')
-            except Exception as e:
-                print(f"Ошибка при загрузке кэша: {e}")
-        return None
-    
-    def save_ranking_cache(self, target_word: str, nouns_hash: str, ranked_words: List[Tuple[str, float]]):
-        """
-        Сохраняет ранжированный список в кэш
-        
-        Args:
-            target_word: целевое слово
-            nouns_hash: хэш списка существительных
-            ranked_words: ранжированный список
-        """
-        cache_file = self.get_cache_filename(target_word, nouns_hash)
-        try:
-            cache_data = {
-                'target_word': target_word,
-                'nouns_hash': nouns_hash,
-                'ranked_words': ranked_words
-            }
-            with open(cache_file, 'wb') as f:
-                pickle.dump(cache_data, f)
-        except Exception as e:
-            print(f"Ошибка при сохранении кэша: {e}")
-    
-    def get_nouns_hash(self) -> str:
-        """
-        Вычисляет хэш списка существительных для проверки актуальности кэша
-        
-        Returns:
-            хэш списка существительных
-        """
-        nouns_str = ','.join(sorted(self.nouns))
-        return hashlib.md5(nouns_str.encode('utf-8')).hexdigest()[:16]
     
     def rank_words(self, target_word: str, candidate_words: List[str]) -> List[Tuple[str, float]]:
         """
@@ -481,14 +409,7 @@ class WordGame:
         Returns:
             список кортежей (слово, близость), отсортированный по убыванию близости
         """
-        # Проверяем кэш
-        nouns_hash = self.get_nouns_hash()
-        cached_ranking = self.load_ranking_cache(target_word, nouns_hash)
-        if cached_ranking is not None:
-            return cached_ranking
-        
-        print(f"Ранжирование слов относительно '{target_word}'...")
-        print("Это может занять некоторое время (выполняется только один раз для каждого слова)...")
+        print(f"Ранжирование слов. Это может занять некоторое время...")
         
         # Получаем эмбеддинг целевого слова
         target_embedding = self.get_embedding(target_word)
@@ -496,7 +417,6 @@ class WordGame:
         # Фильтруем слова (исключаем целевое)
         words_to_process = [w for w in candidate_words if w != target_word]
         
-        print(f"Получение эмбеддингов для {len(words_to_process)} слов...")
         # Получаем эмбеддинги
         word_embeddings = self.get_embeddings_batch(words_to_process)
         
@@ -512,10 +432,6 @@ class WordGame:
         # Сортируем по убыванию близости
         similarities.sort(key=lambda x: x[1], reverse=True)
         print("Ранжирование завершено!")
-        
-        # Сохраняем в кэш
-        self.save_ranking_cache(target_word, nouns_hash, similarities)
-        print(f"Результаты сохранены в кэш для быстрого доступа в будущем")
         
         return similarities
     
@@ -542,13 +458,15 @@ class WordGame:
         
         # Выбираем случайное слово
         self.target_word = random.choice(self.nouns)
+        
+        # Ранжируем все остальные слова
+        self.ranked_words = self.rank_words(self.target_word, self.nouns)
+        
+        # Выводим сообщение о начале игры после завершения ранжирования
         print(f"\n{'='*50}")
         print("Игра началась! Я задумал слово.")
         print("Введите слово-кандидат, 'HELP' для подсказки или 'STOP' для завершения.")
         print(f"{'='*50}\n")
-        
-        # Ранжируем все остальные слова
-        self.ranked_words = self.rank_words(self.target_word, self.nouns)
         # Создаём словарь для быстрого поиска позиции
         self.word_to_position = {word: idx + 1 for idx, (word, _) in enumerate(self.ranked_words)}
         
